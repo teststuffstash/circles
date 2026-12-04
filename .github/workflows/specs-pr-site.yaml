@@ -8,10 +8,17 @@
 # Same THIN-workflow convention as ci.yaml/deploy.yaml: logic lives in scripts/specs-pr-route.sh,
 # tools come from devbox, cross-repo auth is the short-lived deploy-app token (deploy.yaml
 # pattern). Mechanical, like deploy bumps — no human gate on the iac side.
+#
+# pull_request_target, not pull_request: the deploy-App key pair is a secret of this repo's
+# master-only `release` environment (homelab tofu/github/actions_secrets.tf), and a
+# pull_request_target run executes in the context of the default branch — this file and
+# scripts/specs-pr-route.sh are master's, never the PR's. The only PR input is its number
+# (numeric-checked by the script). NEVER check out the PR head in this job. Same-repo PRs only,
+# as before (fork PRs never had the secrets).
 name: specs-pr-site
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, reopened, closed]
 
 concurrency:
@@ -20,7 +27,9 @@ concurrency:
 
 jobs:
   route:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: homelab-ephemeral
+    environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
