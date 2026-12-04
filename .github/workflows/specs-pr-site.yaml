@@ -1,37 +1,48 @@
 # specs-pr-site.yaml — lifecycle of the per-PR specs sites (ADR-092 subdomain delegation).
 #
-# open/reopen  → circles-iac PR adding the HTTPRoute for https://specs-<N>.circles.teststuff.net
-#                (auto-merge on ci-green; ArgoCD syncs it in minutes). The site content itself is
-#                published by ci.yaml's `Publish specs site` step into the pr-<N>/ bucket prefix.
-# close        → circles-iac PR removing the route + purge of the pr-<N>/ prefix.
+# A RECONCILER (scripts/specs-pr-sync.sh): every run converges circles-iac's per-PR HTTPRoutes
+# (https://specs-<N>.circles.teststuff.net) with circles' open same-repo PRs — a missing route gets a
+# circles-iac add PR (auto-merge on ci-green; ArgoCD syncs it), a route whose PR closed gets a remove
+# PR + a purge of the pr-<N>/ bucket prefix. The site content itself is published by ci.yaml's
+# `Publish specs site` step into the pr-<N>/ prefix.
 #
-# Same THIN-workflow convention as ci.yaml/deploy.yaml: logic lives in scripts/specs-pr-route.sh,
-# tools come from devbox, cross-repo auth is the short-lived deploy-app token (deploy.yaml
-# pattern). Mechanical, like deploy bumps — no human gate on the iac side.
+# Triggers carry no PR input — the job reads PR state itself:
+#   workflow_run (CI completed) — a PR's first CI run publishes its site, so its route follows.
+#   schedule                    — the close path's sweep, and the belt if a workflow_run is missed.
+#   workflow_dispatch           — on demand (master only, like every run here).
+# All three run this file and the scripts from the DEFAULT BRANCH, which is what lets the job use the
+# deploy-App key pair, a secret of this repo's master-only `release` environment (homelab
+# tofu/github/actions_secrets.tf). Never check out a PR head in this job.
 #
-# pull_request_target, not pull_request: the deploy-App key pair is a secret of this repo's
-# master-only `release` environment (homelab tofu/github/actions_secrets.tf), and a
-# pull_request_target run executes in the context of the default branch — this file and
-# scripts/specs-pr-route.sh are master's, never the PR's. The only PR input is its number
-# (numeric-checked by the script). NEVER check out the PR head in this job. Same-repo PRs only,
-# as before (fork PRs never had the secrets).
+# Same THIN-workflow convention as ci.yaml/deploy.yaml: logic lives in scripts/, tools from devbox,
+# cross-repo auth is the short-lived deploy-app token (deploy.yaml pattern).
 name: specs-pr-site
 
 on:
-  pull_request_target:
-    types: [opened, reopened, closed]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pull-requests: read # list circles PRs (CIRCLES_TOKEN)
 
 concurrency:
-  group: specs-pr-site-${{ github.event.number }}
-  cancel-in-progress: false # create then close must both run, in order
+  group: specs-pr-site
+  cancel-in-progress: false # a queued reconcile supersedes older queued ones; never cut one mid-PR
 
 jobs:
-  route:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+  sync:
     runs-on: homelab-ephemeral
     environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
 
       # No toolchain install: the ARC runner image bakes single-user Nix + devbox + the LAN
       # nix substituter (homelab docker/arc-runner/, FU-015).
@@ -44,23 +55,13 @@ jobs:
           owner: teststuffstash
           repositories: circles-iac
 
-      - name: Create route (open/reopen)
-        if: github.event.action != 'closed'
-        env:
-          GH_TOKEN: ${{ steps.iac.outputs.token }}
-        run: devbox run -- bash scripts/specs-pr-route.sh create "${{ github.event.number }}"
-
-      - name: Remove route (close)
-        if: github.event.action == 'closed'
-        env:
-          GH_TOKEN: ${{ steps.iac.outputs.token }}
-        run: devbox run -- bash scripts/specs-pr-route.sh delete "${{ github.event.number }}"
-
-      - name: Purge pr-prefix from the specs bucket (close)
-        if: github.event.action == 'closed'
+      - name: Reconcile routes
         # rclone, env-configured remote `specs:` (scripts/specs-pr-purge.sh holds the
         # not-found-only tolerance). Garage = region `garage`, path-style.
         env:
+          GH_TOKEN: ${{ steps.iac.outputs.token }}
+          CIRCLES_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           RCLONE_CONFIG_SPECS_TYPE: s3
           RCLONE_CONFIG_SPECS_PROVIDER: Other
           RCLONE_CONFIG_SPECS_ENDPOINT: http://garage.garage.svc.cluster.local:3900
@@ -68,4 +69,4 @@ jobs:
           RCLONE_CONFIG_SPECS_FORCE_PATH_STYLE: "true"
           RCLONE_CONFIG_SPECS_ACCESS_KEY_ID: ${{ secrets.SPECS_S3_ACCESS_KEY_ID }}
           RCLONE_CONFIG_SPECS_SECRET_ACCESS_KEY: ${{ secrets.SPECS_S3_SECRET_ACCESS_KEY }}
-        run: devbox run -- bash scripts/specs-pr-purge.sh "${{ github.event.number }}"
+        run: devbox run -- bash scripts/specs-pr-sync.sh
