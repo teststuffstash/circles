@@ -18,7 +18,7 @@ include = ["bake*"]
 
 [dependency-groups]
 browser = [
-    "playwright==1.65.2",
+    "playwright==1.65.3",
     "pypdf>=6.17.0",
 ]
 dev = [
