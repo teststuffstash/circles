@@ -62,6 +62,28 @@ tests:
           path: spec.template.spec.containers[0].image
           value: "ghcr.io/teststuffstash/circles:1.2.3"
 
+  - it: volume mode pins the surge pod to the running page pod's node (RWO volume)
+    template: deployment.yaml
+    set: { content: { mode: volume } }
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          value:
+            - labelSelector: { matchLabels: { app.kubernetes.io/name: circles } }
+              topologyKey: kubernetes.io/hostname
+      # self-matching, else the first pod could never schedule
+      - equal: { path: 'spec.template.metadata.labels["app.kubernetes.io/name"]', value: circles }
+  - it: image mode has no volume to share, so no affinity
+    template: deployment.yaml
+    asserts:
+      - notExists: { path: spec.template.spec.affinity }
+  - it: a rollout never retires the serving pod before the new one is Ready
+    template: deployment.yaml
+    asserts:
+      - equal: { path: spec.strategy.type, value: RollingUpdate }
+      - equal: { path: spec.strategy.rollingUpdate, value: { maxSurge: 1, maxUnavailable: 0 } }
+      - equal: { path: "spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds", value: 5 }
+
   # ── CronJob shape ──────────────────────────────────────────────────────────
   - it: bake.enabled renders the CronJob with the doc's job policy
     template: cronjob.yaml

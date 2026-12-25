@@ -5,6 +5,8 @@ metadata:
   labels: { app.kubernetes.io/name: {{ .Chart.Name }} }
 spec:
   replicas: 1
+  # Surge first, retire second: the old pod serves until the new one is Ready.
+  strategy: { type: RollingUpdate, rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } }
   selector:
     matchLabels: { app.kubernetes.io/name: {{ .Chart.Name }} }
   template:
@@ -12,6 +14,17 @@ spec:
       labels: { app.kubernetes.io/name: {{ .Chart.Name }} }
     spec:
       securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      {{- if eq .Values.content.mode "volume" }}
+      affinity:
+        podAffinity:
+          # RWO volume = one NODE, not one pod: the surge pod must land beside the running page pod,
+          # or it waits for the volume forever while the rollout waits for it. With no page pod
+          # running, the scheduler lets a self-matching pod land anywhere.
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: { app.kubernetes.io/name: {{ .Chart.Name }} }
+              topologyKey: kubernetes.io/hostname
+      {{- end }}
       containers:
         - name: {{ .Chart.Name }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -19,6 +32,8 @@ spec:
           ports: [{ containerPort: {{ .Values.port }}, name: http }]
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } }
           readinessProbe: { httpGet: { path: /, port: http } }
+          # keep serving while the gateway drops this endpoint
+          lifecycle: { preStop: { sleep: { seconds: 5 } } }
           resources: {{- toYaml .Values.resources | nindent 12 }}
           {{- if eq .Values.content.mode "volume" }}
           # the bake's output, read-only over the image's docroot (nginx.conf stays from the image)
