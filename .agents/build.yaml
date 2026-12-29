@@ -34,7 +34,7 @@ instructions: |
   3. PROVE it end-to-end. This is the whole point of a build task: run the ACTUAL gate the issue
      describes, not a proxy, and read its REAL result. **The platform environment card at the very
      top of this prompt tells you exactly what this ride can do — TRUST IT over any assumption.** If
-     the card says Docker is available, the integration/e2e gate (kind/k3d + real components) is
+     the card says Docker is available, the integration/system-test gate (kind/k3d + real components) is
      expected to run HERE, in-pod — run it, iterate on its real output until it passes. Do NOT
      substitute unit tests for the gate, and never declare success because "the code looks right." If
      you are unsure the daemon is up, run `docker info` (the card says whether it should be). A build
