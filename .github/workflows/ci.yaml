@@ -33,19 +33,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # ── e2e: the kind system-test tier, on the long-lived VM runner ─────────────────────────
+  # ── system-test: the kind system-test tier, on the long-lived VM runner ─────────────────
   # homelab docs/patterns/python-stack.md §CI job shape: the fast gate (ephemeral, no docker)
-  # runs IN PARALLEL with the kind e2e on the VM runner (docker daemon, two slots, ADR-082) —
-  # the merge-blocking wall is max(gate, e2e), never the sum. Before this job existed the
-  # system tier self-skipped on every PR run ("docker daemon not reachable") and was exercised
-  # only by docker-mode agent rides. The script is run-scoped + self-sweeping + mirror-wired per
-  # docs/patterns/kind-ci.md. Not yet a REQUIRED check (that is a homelab tofu/github ruleset
-  # change) — make it required once it has a green streak.
-  e2e:
+  # runs IN PARALLEL with the kind system test on the VM runner (docker daemon, two slots,
+  # ADR-082) — the merge-blocking wall is max(gate, system-test), never the sum. Before this job
+  # existed the system tier self-skipped on every PR run ("docker daemon not reachable") and was
+  # exercised only by docker-mode agent rides. The script is run-scoped + self-sweeping +
+  # mirror-wired per docs/patterns/kind-ci.md. Named `system-test`, not `e2e` (homelab
+  # docs/glossary.md: "system testing" = real components in kind/containers; "e2e" is reserved
+  # for the actual target environment — specs/process/testing.md). It becomes a REQUIRED check
+  # under the name `system-test` (homelab tofu/github ruleset, homelab#4696) — the job id IS
+  # the check name, so it carries no `if:` and no `needs:` and triggers wherever `ci` does.
+  system-test:
     runs-on: [self-hosted, proxmox-vm]
     timeout-minutes: 30
     # a PR head and its identical push:master sha never hold two VM slots at once (oracle-fleet)
-    concurrency: e2e-${{ github.sha }}
+    concurrency: system-test-${{ github.sha }}
     # The evidence stamp (tests/conftest.py → environment.properties git.commit): the PR HEAD, not
     # the test-merge commit GITHUB_SHA names on pull_request (allure-behavior-snippets CONVENTIONS
     # § The head/artifact stamp).
@@ -69,7 +72,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: e2e-allure-results
+          name: system-test-allure-results
           path: allure-results-browser/
           retention-days: 1 # homelab GithubStorageHeldHigh — the published site is the record
           if-no-files-found: warn
@@ -86,7 +89,7 @@ jobs:
 
       # No toolchain install: the ARC runner image bakes single-user Nix + devbox + the LAN
       # nix substituter (homelab docker/arc-runner/, FU-015).
-      # The kind system tier is the e2e job's (above). Since the ephemeral runner gained a docker
+      # The kind system tier is the system-test job's (above). Since the ephemeral runner gained a docker
       # daemon (seen 2026-10-16), `devbox run ci` started running test-system here too — two kind
       # clusters per PR, and the duplicate flaked (etcd timeout on #99). Skip it here explicitly.
       - name: Chart validation + unit tests (devbox run ci)
@@ -115,7 +118,7 @@ jobs:
   # bucket root (https://specs.circles.teststuff.net). `if: always()` + continue-on-error
   # downloads: a red or skipped tier still publishes what exists, and its rows read ∅.
   evidence:
-    needs: [ci, e2e]
+    needs: [ci, system-test]
     if: always()
     runs-on: homelab-ephemeral
     steps:
